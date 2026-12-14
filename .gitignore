@@ -14,6 +14,7 @@ resume.pdf
 *.pdf
 
 # Local job data and generated answer drafts
+cv_&_cover_letter
 job.txt
 questions.txt
 draft_answers.json

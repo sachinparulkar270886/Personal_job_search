@@ -17,7 +17,15 @@ This starter discovers public Greenhouse and Lever listings, filters role titles
 
 ## Local web dashboard
 
-With dependencies installed, run `./.venv/bin/python dashboard.py`. It opens a local webpage with a **Start scan** button and a live log panel. The flow is **Start scan → View matches → click a job → Yes or No**. After the scan finishes, **Start scan** is disabled and faded; viewing matches is required before applying. Click a job title or URL in the matches table to open its HTTPS page in a new tab and confirm whether you applied in a dialog. Confirming Yes records the job as completed and removes it from the displayed matches; No leaves it in the list. While a scan or application confirmation is in progress, other actions show a notice with the current status and ask you to wait; finish the application's Yes/No confirmation to continue. The scan runs in the background using the same Python environment. The dashboard listens only on this computer at `http://127.0.0.1:8765`; Ollama must be running for scoring.
+With dependencies installed, run `./.venv/bin/python dashboard.py`. It opens a local webpage with a **Start scan** button and a live log panel. The flow is **Start scan → View matches → click a job**. On selection, separate prompts ask whether to create a tailored CV and a cover letter. Accepted drafts use the selected job description and the configured resume, are first saved as Markdown, then converted to matching PDF files in `cv_&_cover_letter/`, prefixed with the job title and company. CV tailoring only reorders existing resume content and highlights matching evidence; generated documents must still be reviewed for accuracy. A fresh scan is required to store job descriptions for document generation. The job's HTTPS page opens in a new tab, followed by a dialog to confirm whether you applied. Confirming Yes records the job as completed and removes it from the displayed matches; No leaves it in the list. While a scan or application confirmation is in progress, other actions show a notice with the current status and ask you to wait; finish the application's Yes/No confirmation to continue. The scan runs in the background using the same Python environment. The dashboard listens only on this computer at `http://127.0.0.1:8765`; Ollama must be running for scoring and document generation.
+
+To create both documents from a job you found yourself, pass its public HTTPS posting URL directly:
+
+```bash
+./.venv/bin/python create_documents.py 'https://jobs.example.com/path-to-job'
+```
+
+This fetches the page, extracts the job title, company, and description, then saves Markdown drafts and matching PDFs to `cv_&_cover_letter/`. The page must be publicly accessible and expose enough job details; sign-in-only or bot-protected pages may not work. Ollama must be running with the model configured in `config.json`.
 
 Greenhouse board slugs appear in `job-boards.greenhouse.io/<slug>` URLs; Lever site names appear in `jobs.lever.co/<site>`. An API request may fail if a company uses a different ATS or no longer has that board. These are discovery sources, not global job search.
 

@@ -88,10 +88,13 @@ def ollama_score(job, profile, model):
 
 def save(jobs):
     con = sqlite3.connect(DB)
-    con.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, company TEXT, title TEXT, location TEXT, url TEXT, score INTEGER, eligibility TEXT, salary TEXT, reasons TEXT, status TEXT DEFAULT "discovered")')
+    con.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, company TEXT, title TEXT, location TEXT, url TEXT, score INTEGER, eligibility TEXT, salary TEXT, reasons TEXT, status TEXT DEFAULT "discovered", description TEXT DEFAULT "")')
+    columns = {row[1] for row in con.execute('PRAGMA table_info(jobs)')}
+    if 'description' not in columns:
+        con.execute('ALTER TABLE jobs ADD COLUMN description TEXT DEFAULT ""')
     for j in jobs:
         a = j['assessment']
-        con.execute('INSERT INTO jobs(id,company,title,location,url,score,eligibility,salary,reasons) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET score=excluded.score, eligibility=excluded.eligibility, salary=excluded.salary, reasons=excluded.reasons', (j['id'],j['company'],j['title'],j['location'],j['url'],a['score'],a.get('poland_eligible','unknown'),a.get('salary_fit','unknown'),'; '.join(a.get('reasons', []))))
+        con.execute('INSERT INTO jobs(id,company,title,location,url,score,eligibility,salary,reasons,description) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET score=excluded.score, eligibility=excluded.eligibility, salary=excluded.salary, reasons=excluded.reasons, description=excluded.description', (j['id'],j['company'],j['title'],j['location'],j['url'],a['score'],a.get('poland_eligible','unknown'),a.get('salary_fit','unknown'),'; '.join(a.get('reasons', [])),j.get('description', '')))
     con.commit()
     con.close()
 

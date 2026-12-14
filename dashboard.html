@@ -130,7 +130,7 @@
     #apply-confirmation::backdrop { background: #080b10b8; }
     #apply-confirmation p { margin: 0; color: #c2ccda; font-size: 14px; line-height: 1.6; }
     .confirmation-actions { display: flex; gap: 8px; }
-    #busy-dialog {
+    #document-confirmation, #busy-dialog {
       width: min(460px, calc(100% - 32px));
       border: 1px solid #39465b;
       border-radius: 14px;
@@ -139,15 +139,17 @@
       color: #eef2f8;
       box-shadow: 0 24px 70px #0009;
     }
-    #busy-dialog::backdrop { background: #080b10b8; }
-    #busy-dialog h2 { margin: 0 0 12px; font-size: 20px; }
-    #busy-message { margin: 0 0 20px; color: #c2ccda; line-height: 1.6; white-space: pre-wrap; }
-    #busy-dialog button { display: block; margin-left: auto; }
+    #document-confirmation::backdrop, #busy-dialog::backdrop { background: #080b10b8; }
+    #document-confirmation h2, #busy-dialog h2 { margin: 0 0 12px; font-size: 20px; }
+    #document-prompt, #busy-message { margin: 0 0 20px; color: #c2ccda; line-height: 1.6; white-space: pre-wrap; }
+    #document-confirmation button, #busy-dialog button { display: block; margin-left: auto; }
+    #document-confirmation .confirmation-actions { justify-content: flex-end; }
     .hint { margin: 14px 2px 0; color: #8491a4; font-size: 12px; }
     @media (max-width: 520px) {
       .toolbar { align-items: flex-start; flex-direction: column; }
       .actions { width: 100%; flex-direction: column; }
       #apply-confirmation[open] { align-items: stretch; flex-direction: column; }
+      #document-confirmation .confirmation-actions { flex-direction: column; }
       .confirmation-actions { flex-direction: column; }
       button { width: 100%; }
     }
@@ -169,6 +171,14 @@
           <button id="matches-button" class="secondary-button" type="button" aria-expanded="false" aria-controls="matches-section">View matches</button>
         </div>
       </div>
+      <dialog id="document-confirmation" aria-labelledby="document-title">
+        <h2 id="document-title">Prepare application documents</h2>
+        <p id="document-prompt"></p>
+        <div class="confirmation-actions">
+          <button id="document-yes" type="button">Create</button>
+          <button id="document-no" class="secondary-button" type="button">Skip</button>
+        </div>
+      </dialog>
       <dialog id="apply-confirmation" aria-labelledby="confirmation-prompt">
         <p id="confirmation-prompt"></p>
         <div class="confirmation-actions">
@@ -214,6 +224,10 @@
     const matchesCount = document.querySelector('#matches-count');
     const matchesMessage = document.querySelector('#matches-message');
     const matchesTable = document.querySelector('#matches-table');
+    const documentConfirmation = document.querySelector('#document-confirmation');
+    const documentPrompt = document.querySelector('#document-prompt');
+    const documentYes = document.querySelector('#document-yes');
+    const documentNo = document.querySelector('#document-no');
     const applyConfirmation = document.querySelector('#apply-confirmation');
     const confirmationPrompt = document.querySelector('#confirmation-prompt');
     const appliedYes = document.querySelector('#applied-yes');
@@ -226,6 +240,10 @@
     let displayedCount = 0;
     let activeApplyToken = null;
     let activeApplyJob = null;
+    let documentPromptStep = 0;
+    let pendingDocumentJobNumber = null;
+    let createdDocumentFiles = [];
+    let documentErrors = [];
     let applicationStarting = false;
     let scanRunning = false;
     let scanCompleted = false;
@@ -412,14 +430,28 @@
         return;
       }
 
-      const jobTab = window.open('about:blank', '_blank');
+      const selectedRow = matchesTable.querySelector(`button[data-job-number="${jobNumber}"]`)?.closest('tr');
+      const selectedUrl = selectedRow?.querySelector('a[data-job-number]')?.href;
+      let parsedJobUrl;
+      try {
+        parsedJobUrl = new URL(selectedUrl);
+      } catch {
+        matchesMessage.textContent = 'Could not open this job: invalid job URL.';
+        return;
+      }
+      if (parsedJobUrl.protocol !== 'https:') {
+        matchesMessage.textContent = 'Could not open this job: only HTTPS job links are supported.';
+        return;
+      }
+
+      const jobTab = window.open(parsedJobUrl.href, '_blank');
       if (!jobTab) {
         matchesMessage.textContent = 'The new tab was blocked. Allow pop-ups for this local dashboard and try again.';
         return;
       }
       jobTab.opener = null;
       applicationStarting = true;
-      matchesMessage.textContent = 'Opening the selected job…';
+      matchesMessage.textContent = 'Preparing selected job…';
       if (applyConfirmation.open) applyConfirmation.close();
       try {
         const response = await fetch('/api/apply', {
@@ -432,16 +464,63 @@
 
         activeApplyToken = data.token;
         activeApplyJob = { title: data.title, company: data.company };
-        jobTab.location.href = data.url;
-        confirmationPrompt.textContent = `After reviewing ${data.title} at ${data.company}, what happened?`;
-        applyConfirmation.showModal();
-        matchesMessage.textContent = '';
+        if (parsedJobUrl.href !== data.url) jobTab.location.href = data.url;
+
+        pendingDocumentJobNumber = jobNumber;
+        documentPromptStep = 0;
+        createdDocumentFiles = [];
+        documentErrors = [];
+        documentPrompt.textContent = `Would you like an updated CV for ${data.title} at ${data.company}? Only information already in your resume will be used.`;
+        documentYes.textContent = 'Create CV';
+        documentNo.textContent = 'Skip CV';
+        documentConfirmation.showModal();
       } catch (error) {
         jobTab.close();
         matchesMessage.textContent = error.message;
       } finally {
         applicationStarting = false;
       }
+    }
+
+    async function answerDocumentPrompt(accepted) {
+      if (!activeApplyToken || pendingDocumentJobNumber === null) return;
+      [documentYes, documentNo].forEach((button) => button.disabled = true);
+      const documentType = documentPromptStep === 0 ? 'cv' : 'cover_letter';
+      const documentName = documentType === 'cv' ? 'updated CV' : 'cover letter';
+      if (accepted) {
+        documentPrompt.textContent = `Creating ${documentName} locally…`;
+        try {
+          const response = await fetch('/api/documents', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ job_number: pendingDocumentJobNumber, document_type: documentType }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || `Could not create ${documentName}`);
+          createdDocumentFiles.push(data.markdown_filename, data.pdf_filename);
+        } catch (error) {
+          documentErrors.push(error.message);
+        }
+      }
+
+      if (documentPromptStep === 0) {
+        documentPromptStep = 1;
+        documentPrompt.textContent = `Would you like a cover letter for ${activeApplyJob.title} at ${activeApplyJob.company}? Only information already in your resume will be used.`;
+        documentYes.textContent = 'Create cover letter';
+        documentNo.textContent = 'Skip cover letter';
+        [documentYes, documentNo].forEach((button) => button.disabled = false);
+        return;
+      }
+
+      pendingDocumentJobNumber = null;
+      documentConfirmation.close();
+      confirmationPrompt.textContent = `After reviewing ${activeApplyJob.title} at ${activeApplyJob.company}, what happened?`;
+      applyConfirmation.showModal();
+      matchesMessage.textContent = [
+        createdDocumentFiles.length ? `Saved: ${createdDocumentFiles.join(', ')}` : '',
+        ...documentErrors,
+      ].filter(Boolean).join('\n');
+      [documentYes, documentNo].forEach((button) => button.disabled = false);
     }
 
     async function confirmApplication(decision) {
@@ -470,6 +549,8 @@
     appliedYes.addEventListener('click', () => confirmApplication('applied'));
     appliedNo.addEventListener('click', () => confirmApplication('not_applied'));
     notSuitable.addEventListener('click', () => confirmApplication('not_suitable'));
+    documentYes.addEventListener('click', () => answerDocumentPrompt(true));
+    documentNo.addEventListener('click', () => answerDocumentPrompt(false));
     matchesTable.addEventListener('click', (event) => {
       if (!(event.target instanceof Element)) return;
       const jobControl = event.target.closest('[data-job-number]');
@@ -478,6 +559,7 @@
       void openJobForApplication(Number(jobControl.dataset.jobNumber), event);
     });
     applyConfirmation.addEventListener('cancel', (event) => event.preventDefault());
+    documentConfirmation.addEventListener('cancel', (event) => event.preventDefault());
 
     refreshStatus();
     async function poll() {
